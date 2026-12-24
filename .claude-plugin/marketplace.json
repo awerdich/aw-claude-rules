@@ -1,0 +1,18 @@
+{
+  "name": "aw-claude-rules",
+  "description": "My favorite plugins for Claude",
+  "owner": {
+    "name": "Andreas Werdich"
+  },
+  "plugins": [
+    {
+  "name": "ccb-plugin",
+  "description": "A greeting plugin to learn the basics",
+  "source": "./plugins/ccb-plugin",
+  "displayName": "CCB Plugin",
+  "author": {
+    "name": "Andreas Werdich"
+  }
+}
+  ]
+}
