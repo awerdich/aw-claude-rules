@@ -1,0 +1,9 @@
+{
+  "name": "ccb-plugin",
+  "description": "A greeting plugin to learn the basics",
+  "version": "1.0.0",
+  "displayName": "CCB Plugin",
+  "author": {
+    "name": "Andreas Werdich"
+  }
+}
