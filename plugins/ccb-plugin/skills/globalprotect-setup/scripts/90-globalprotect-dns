@@ -21,13 +21,31 @@ servers=$(nmcli -g ipv4.dns connection show "$IFACE" 2>/dev/null | tr ',' ' ')
 domains=$(nmcli -g ipv4.dns-search connection show "$IFACE" 2>/dev/null | tr ',' ' ')
 [ -n "$servers" ] || exit 0
 
-# Nothing to do if resolved already has the servers on the tunnel link.
-current=$(resolvectl dns "$IFACE" 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//')
-[ "$current" = "$servers" ] && exit 0
+# Always include the "~." routing domain, which sends every lookup to the VPN's
+# DNS servers. GlobalProtect sets it at connect time, but the profile does not
+# always carry it.
+case " $domains " in
+    *" ~. "*) ;;
+    *) domains="~.${domains:+ $domains}" ;;
+esac
+
+# Sorted, single-line form of a word list, so that order and spacing do not
+# matter when comparing.
+norm() {
+    # shellcheck disable=SC2086
+    printf '%s\n' $1 | sort | tr '\n' ' '
+}
+
+# Nothing to do if resolved already has both the servers and the domains on
+# the tunnel link.
+cur_servers=$(resolvectl dns "$IFACE" 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//')
+cur_domains=$(resolvectl domain "$IFACE" 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//')
+[ "$(norm "$cur_servers")" = "$(norm "$servers")" ] &&
+    [ "$(norm "$cur_domains")" = "$(norm "$domains")" ] && exit 0
 
 # shellcheck disable=SC2086
 resolvectl dns "$IFACE" $servers
 # shellcheck disable=SC2086
-[ -n "$domains" ] && resolvectl domain "$IFACE" $domains
+resolvectl domain "$IFACE" $domains
 logger -t globalprotect-dns "re-applied DNS on $IFACE ($2): $servers / $domains"
 exit 0
