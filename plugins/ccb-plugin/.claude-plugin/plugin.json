@@ -1,7 +1,7 @@
 {
   "name": "ccb-plugin",
   "description": "Claude plugin with skills for CCB",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "displayName": "CCB Plugin",
   "author": {
     "name": "Andreas Werdich"
