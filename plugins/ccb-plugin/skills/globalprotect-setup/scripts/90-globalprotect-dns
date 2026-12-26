@@ -21,6 +21,20 @@ servers=$(nmcli -g ipv4.dns connection show "$IFACE" 2>/dev/null | tr ',' ' ')
 domains=$(nmcli -g ipv4.dns-search connection show "$IFACE" 2>/dev/null | tr ',' ' ')
 [ -n "$servers" ] || exit 0
 
+# Only act while the tunnel is really connected. The gpd0 interface and its
+# profile persist while GlobalProtect is disconnected, and the VPN's DNS
+# servers are then unreachable, so applying them breaks all name resolution.
+# The tunnel counts as connected when the first DNS server is routed through
+# it. Otherwise remove any VPN DNS settings left on the link.
+first=${servers%% *}
+if ! ip route get "$first" 2>/dev/null | grep -q "dev $IFACE"; then
+    if resolvectl dns "$IFACE" 2>/dev/null | grep -q '[0-9]'; then
+        resolvectl revert "$IFACE"
+        logger -t globalprotect-dns "tunnel not connected ($2): reverted DNS on $IFACE"
+    fi
+    exit 0
+fi
+
 # Always include the "~." routing domain, which sends every lookup to the VPN's
 # DNS servers. GlobalProtect sets it at connect time, but the profile does not
 # always carry it.
