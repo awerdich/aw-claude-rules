@@ -29,8 +29,8 @@ problem first and only changes something if the check shows it is needed.
 - Verify after every change by reading the state back. Do not assume a command
   the user ran succeeded.
 - Back up any file under `/opt/paloaltonetworks/globalprotect/` before editing it.
-- The bundled files are in the `scripts/` directory next to this file. Use the
-  absolute path of that directory in the commands you run or hand to the user.
+- The bundled files are in `${CLAUDE_SKILL_DIR}/scripts/`. Use that absolute
+  path in the commands you run or hand to the user.
 - Connecting triggers the user's 2FA login. Never run `globalprotect connect`
   or `hms-vpn` yourself; ask the user to do it.
 
@@ -65,13 +65,30 @@ How to recognise it:
 
 - `systemctl --user status gpa` shows `inactive (dead)`, exit status 0, and a
   run time well under a second.
-- `PanGPS.log` shows a `PanGPA pid …, uid …` line with a uid that is not the
-  user's, shortly after boot.
+- `PanGPS.log` shows a `PanGPA pid …, uid …, gid …` line with a uid that is
+  not the user's, shortly after boot.
 
-Fix: a drop-in that skips the unit for members of group `gdm`.
+Fix: a drop-in that skips the unit for the greeter's group. Do not assume that
+group is `gdm`; read it from the log first, whatever the display manager:
 
 ```bash
-sudo sh -c 'mkdir -p /etc/systemd/user/gpa.service.d && printf "[Unit]\nConditionGroup=!gdm\n" > /etc/systemd/user/gpa.service.d/no-greeter.conf'
+grep -a 'PanGPA pid' /opt/paloaltonetworks/globalprotect/PanGPS.log | tail -8
+getent group <gid>
+```
+
+Take the `gid` from the most recent line whose uid is not the user's (compare
+with `id -u`) and resolve it to a group name with `getent group`. The uid on
+that line may be a dynamic account that is not in `/etc/passwd` (recent GDM
+releases run the greeter that way); only the gid matters here. Stop and tell
+the user if that gid is one of the user's own groups (`id -G`), because the
+drop-in would then disable their agent too. If the log has no such line, the
+greeter is not starting an agent and this fix does not apply.
+
+Write the drop-in with that group name in place of `<greeter-group>` (it is
+`gdm` on Ubuntu with GDM):
+
+```bash
+sudo sh -c 'mkdir -p /etc/systemd/user/gpa.service.d && printf "[Unit]\nConditionGroup=!<greeter-group>\n" > /etc/systemd/user/gpa.service.d/no-greeter.conf'
 ```
 
 For the current session, start the agent without a reboot (no sudo needed):
@@ -82,26 +99,38 @@ systemctl --user daemon-reload && systemctl --user start gpa
 
 Verify: `systemctl --user status gpa` is `active (running)` and lists the
 drop-in, and `globalprotect show --status` answers. The drop-in is only proven
-after a reboot; tell the user that and re-check when they have rebooted.
-
-If the display manager is not GDM, find the greeter's group from the `gid` in
-the `PanGPA pid` log line and use that group instead of `gdm`.
+after a reboot; tell the user that and re-check when they have rebooted: `gpa`
+is `active (running)` without a manual start, and `PanGPS.log` has no new
+`PanGPA pid` line with a uid other than the user's since the boot time
+(`uptime -s`).
 
 ## Step 3 — Use the default browser for SAML / Okta login
 
-Read `/opt/paloaltonetworks/globalprotect/pangps.xml`. If
-`<default-browser>yes</default-browser>` is already inside `<Settings>`, skip
-this step.
+Read `/opt/paloaltonetworks/globalprotect/pangps.xml` and check for a
+`<default-browser>` tag inside `<Settings>`. There are four cases; in each one
+that edits the file, leave every other setting untouched. The commands write a
+timestamped backup and print its name, so an earlier backup is never
+overwritten.
 
-If `<Settings>` exists, add only that one tag and leave every other setting
-untouched:
+1. The tag is present with the value `yes`: skip this step.
 
-```bash
-sudo sh -c 'f=/opt/paloaltonetworks/globalprotect/pangps.xml; cp -p $f $f.bak && sed -i "s|^\(\s*\)<Settings>\s*$|&\n\1\t<default-browser>yes</default-browser>|" $f'
-```
+2. The tag is present with any other value (for example `no`): change that
+   value in place. Do not add a second tag.
 
-If there is no `<Settings>` section, create one as the first child of
-`<GlobalProtect>` containing just that tag.
+   ```bash
+   sudo sh -c 'f=/opt/paloaltonetworks/globalprotect/pangps.xml; b=$f.bak.$(date +%Y%m%d-%H%M%S); cp -p $f $b && echo "backup: $b" && sed -i "s|<default-browser>[^<]*</default-browser>|<default-browser>yes</default-browser>|" $f'
+   ```
+
+3. `<Settings>` exists but has no `<default-browser>` tag: add only that one
+   tag.
+
+   ```bash
+   sudo sh -c 'f=/opt/paloaltonetworks/globalprotect/pangps.xml; b=$f.bak.$(date +%Y%m%d-%H%M%S); cp -p $f $b && echo "backup: $b" && sed -i "s|^\(\s*\)<Settings>\s*$|&\n\1\t<default-browser>yes</default-browser>|" $f'
+   ```
+
+4. There is no `<Settings>` section: back the file up the same way, then
+   create `<Settings>` as the first child of `<GlobalProtect>` containing just
+   that tag.
 
 Then restart the daemon so it reads the file, and restart the agent:
 
@@ -112,7 +141,11 @@ systemctl --user restart gpa
 
 Verify:
 
-- `diff pangps.xml.bak pangps.xml` shows exactly one added line.
+- `diff <backup> /opt/paloaltonetworks/globalprotect/pangps.xml`, with the
+  backup name the command printed, shows exactly one added line (case 3) or
+  one changed line (case 2).
+- `grep -c '<default-browser>' /opt/paloaltonetworks/globalprotect/pangps.xml`
+  prints `1`.
 - The file is still well-formed:
   `python3 -c "import xml.dom.minidom; xml.dom.minidom.parse('/opt/paloaltonetworks/globalprotect/pangps.xml')"`
 - `grep default-browser ~/.GlobalProtect/PanGPA.log | tail -3` shows
@@ -120,7 +153,7 @@ Verify:
 
 ## Step 4 — Install the connect script
 
-Copy `scripts/hms-vpn` to `~/.local/bin/hms-vpn` and make it executable. Check
+Copy `${CLAUDE_SKILL_DIR}/scripts/hms-vpn` to `~/.local/bin/hms-vpn` and make it executable. Check
 that `~/.local/bin` is on `PATH`. The script starts the user agent if needed
 and runs `globalprotect connect --portal <portal>`; the portal can be
 overridden with the `GP_PORTAL` environment variable. If the user's portal is
@@ -151,11 +184,12 @@ none` while the log shows that GlobalProtect did set servers.
 
 Fix: install the bundled NetworkManager dispatcher script. It re-applies the
 servers and domains that GlobalProtect stored in the `gpd0` NetworkManager
-profile whenever an interface comes up or DNS changes. Nothing is hard-coded,
-and it does nothing when `gpd0` is absent or already correct.
+profile whenever an interface comes up or DNS changes, and always includes the
+`~.` routing domain. No server or suffix is hard-coded, and it does nothing
+when `gpd0` is absent or when both servers and domains are already correct.
 
 ```bash
-sudo install -m 755 -o root -g root <skill-dir>/scripts/90-globalprotect-dns /etc/NetworkManager/dispatcher.d/90-globalprotect-dns
+sudo install -m 755 -o root -g root "${CLAUDE_SKILL_DIR}/scripts/90-globalprotect-dns" /etc/NetworkManager/dispatcher.d/90-globalprotect-dns
 ```
 
 To repair the connection that is already up, take the server and domain values
