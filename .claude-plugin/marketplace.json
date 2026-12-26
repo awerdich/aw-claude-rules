@@ -1,13 +1,13 @@
 {
   "name": "aw-claude-rules",
-  "description": "My favorite plugins for Claude",
+  "description": "Andreas Werdich's Claude plugin collection",
   "owner": {
     "name": "Andreas Werdich"
   },
   "plugins": [
     {
   "name": "ccb-plugin",
-  "description": "A greeting plugin to learn the basics",
+  "description": "Claude plugin with skills for CCB",
   "source": "./plugins/ccb-plugin",
   "displayName": "CCB Plugin",
   "author": {

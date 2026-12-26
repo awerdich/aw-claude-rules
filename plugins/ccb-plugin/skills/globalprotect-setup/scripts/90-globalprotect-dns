@@ -1,0 +1,33 @@
+#!/bin/sh
+# NetworkManager dispatcher script: keep the GlobalProtect VPN DNS settings
+# applied in systemd-resolved.
+#
+# GlobalProtect sets DNS on gpd0 with resolvectl at connect time, but the
+# setting gets lost, leaving name resolution on the local network's DNS.
+# This re-applies the servers and domains that GlobalProtect stored in the
+# NetworkManager profile "gpd0" whenever the network or DNS state changes.
+
+IFACE=gpd0
+
+case "$2" in
+    up|dns-change|dhcp4-change|dhcp6-change|connectivity-change|reapply) ;;
+    *) exit 0 ;;
+esac
+
+# Only act while the tunnel interface exists.
+[ -d "/sys/class/net/$IFACE" ] || exit 0
+
+servers=$(nmcli -g ipv4.dns connection show "$IFACE" 2>/dev/null | tr ',' ' ')
+domains=$(nmcli -g ipv4.dns-search connection show "$IFACE" 2>/dev/null | tr ',' ' ')
+[ -n "$servers" ] || exit 0
+
+# Nothing to do if resolved already has the servers on the tunnel link.
+current=$(resolvectl dns "$IFACE" 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//')
+[ "$current" = "$servers" ] && exit 0
+
+# shellcheck disable=SC2086
+resolvectl dns "$IFACE" $servers
+# shellcheck disable=SC2086
+[ -n "$domains" ] && resolvectl domain "$IFACE" $domains
+logger -t globalprotect-dns "re-applied DNS on $IFACE ($2): $servers / $domains"
+exit 0

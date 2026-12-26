@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Connect to the HMS VPN with the GlobalProtect CLI client.
+# Authentication (Okta Verify) opens in the default browser.
+# Set GP_PORTAL to connect to a different portal.
+set -euo pipefail
+
+PORTAL="${GP_PORTAL:-vpn.hms.harvard.edu}"
+
+# The CLI talks to the per-user agent (PanGPA); start it if it is not running.
+if ! systemctl --user is-active --quiet gpa; then
+    systemctl --user start gpa
+    sleep 2
+fi
+
+exec globalprotect connect --portal "$PORTAL" "$@"
